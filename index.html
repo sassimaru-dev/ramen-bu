@@ -320,6 +320,13 @@ function openShopForm(id) {
       <${'label'}>コメント<\/label><${'textarea'} name="コメント">${esc(s['コメント']||'')}<\/textarea>
       <${'label'}>投稿者（名前）<\/label><${'input'} name="投稿者" value="${esc(s['投稿者']||'')}">
       <${'label'}>写真（選ぶと追加されます。空き枠がなければ追加写真に入ります）<\/label><${'input'} name="photoFile" type="file" accept="image/*">
+      <div class="brightCtl" style="display:none;margin-top:6px">
+        <${'label'}>明るさ <span class="brightVal">110%</span><\/label>
+        <${'input'} type="range" class="brightRange" min="50" max="150" value="110" style="width:100%">
+        <${'label'}>食べ物フィルター <span class="foodVal">30%</span><\/label>
+        <${'input'} type="range" class="foodRange" min="0" max="100" value="30" style="width:100%">
+        <img class="brightPrev" style="width:100%;border-radius:8px;margin-top:6px" alt="">
+      </div>
       <${'div'} class="row" style="margin-top:14px">
         <${'button'} type="submit" class="btn primary" id="shopSubmit">保存<\/button>
         <${'button'} type="button" class="btn gray" onclick="closeDlg()">キャンセル<\/button>
@@ -334,6 +341,7 @@ function openShopForm(id) {
     f.querySelector('[name="店名"]').value = c['店名'] || '';
     f.querySelector('[name="リンク"]').value = c['食べログリンク'] || '';
   };
+  setupBrightness_(document.getElementById('shopForm'));
   document.getElementById('shopForm').onsubmit = async (ev) => {
     ev.preventDefault();
     const sbtn = document.getElementById('shopSubmit');
@@ -347,7 +355,7 @@ function openShopForm(id) {
       let photoName = '';
       if (hasPhoto) {
         sbtn.textContent = '写真を読み込んでいます…';
-        const p = await readPhotoForUpload(file);
+        const p = await readPhotoForUpload(file, brightFactor_(ev.target), foodFactor_(ev.target));
         dataUrl = p.dataUrl; photoName = p.name;
       }
       let shopId = id;
@@ -375,6 +383,13 @@ function openPhotoForm(shopId) {
     <${'form'} id="photoForm">
       <${'label'}>メニュー名<\/label><${'input'} name="メニュー名" placeholder="例: 特製ラーメン">
       <${'label'}>写真<\/label><${'input'} name="photoFile" type="file" accept="image/*" required>
+      <div class="brightCtl" style="display:none;margin-top:6px">
+        <${'label'}>明るさ <span class="brightVal">110%</span><\/label>
+        <${'input'} type="range" class="brightRange" min="50" max="150" value="110" style="width:100%">
+        <${'label'}>食べ物フィルター <span class="foodVal">30%</span><\/label>
+        <${'input'} type="range" class="foodRange" min="0" max="100" value="30" style="width:100%">
+        <img class="brightPrev" style="width:100%;border-radius:8px;margin-top:6px" alt="">
+      </div>
       <${'div'} class="row" style="margin-top:14px">
         <${'button'} type="submit" class="btn primary" id="photoSubmit">追加<\/button>
         <${'button'} type="button" class="btn gray" onclick="closeDlg()">キャンセル<\/button>
@@ -382,6 +397,7 @@ function openPhotoForm(shopId) {
       <${'p'} class="meta" id="photoStatus"><\/p>
       <${'p'} class="err" id="formErr"><\/p>
     <\/form>`);
+  setupBrightness_(document.getElementById('photoForm'));
   document.getElementById('photoForm').onsubmit = async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
@@ -391,7 +407,7 @@ function openPhotoForm(shopId) {
     status.textContent = '写真をアップロードしています。そのままお待ちください（写真の大きさによっては数十秒かかります）';
     document.getElementById('formErr').textContent = '';
     try {
-      const p = await readPhotoForUpload(fd.get('photoFile'));
+      const p = await readPhotoForUpload(fd.get('photoFile'), brightFactor_(ev.target), foodFactor_(ev.target));
       await run('addPhotoToTable', shopId, fd.get('メニュー名'), p.dataUrl, p.name);
       closeDlg(); await reload(); openShop(shopId);
     } catch (e) {
@@ -409,8 +425,46 @@ function readRawDataUrl_(file) {
     reader.readAsDataURL(file);
   });
 }
-/* 写真は送信前に圧縮する（長辺1200px・JPEG・約300KB以下が目標）。圧縮できなければ元のまま送る */
-async function readPhotoForUpload(file) {
+function brightFactor_(form) {
+  const r = form ? form.querySelector('.brightRange') : null;
+  return r ? Number(r.value) / 100 : 1.1;
+}
+function foodFactor_(form) {
+  const r = form ? form.querySelector('.foodRange') : null;
+  return r ? Number(r.value) / 100 : 0.3;
+}
+function setupBrightness_(form) {
+  if (!form) return;
+  const fileIn = form.querySelector('[name="photoFile"]');
+  const ctl = form.querySelector('.brightCtl');
+  if (!fileIn || !ctl) return;
+  const range = ctl.querySelector('.brightRange');
+  const val = ctl.querySelector('.brightVal');
+  const frange = ctl.querySelector('.foodRange');
+  const fval = ctl.querySelector('.foodVal');
+  const prev = ctl.querySelector('.brightPrev');
+  let url = '';
+  const applyPrev = () => {
+    const b = Number(range.value) / 100;
+    const t = Number(frange.value) / 100;
+    prev.style.filter = 'brightness(' + b + ') saturate(' + (1 + 0.5 * t) + ') contrast(' + (1 + 0.15 * t) + ') sepia(' + (0.25 * t) + ')';
+    val.textContent = range.value + '%';
+    fval.textContent = frange.value + '%';
+  };
+  fileIn.addEventListener('change', () => {
+    const f = fileIn.files && fileIn.files[0];
+    if (!f) { ctl.style.display = 'none'; return; }
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(f);
+    prev.src = url;
+    ctl.style.display = '';
+    applyPrev();
+  });
+  range.addEventListener('input', applyPrev);
+  frange.addEventListener('input', applyPrev);
+}
+/* 写真は送信前に圧縮する（長辺1200px・JPEG・約300KB以下が目標）。明るさは指定がなければ110%。圧縮できなければ元のまま送る */
+async function readPhotoForUpload(file, bright, food) {
   const rawName = (file && file.name) || 'photo.jpg';
   try {
     const url = URL.createObjectURL(file);
@@ -437,6 +491,24 @@ async function readPhotoForUpload(file) {
       canvas.width = Math.max(1, Math.round(w * s2)); canvas.height = Math.max(1, Math.round(h * s2));
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
       out = canvas.toDataURL('image/jpeg', 0.8);
+    }
+    const b = (typeof bright === 'number' && bright > 0) ? bright : 1.1;
+    const t = (typeof food === 'number' && food > 0) ? Math.min(1, food) : 0;
+    if (b !== 1 || t > 0) {
+      const sat = 1 + 0.5 * t, con = 1 + 0.15 * t, wr = 1 + 0.08 * t, wb = 1 - 0.08 * t;
+      const ctx = canvas.getContext('2d');
+      const idata = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = idata.data;
+      for (let i = 0; i < d.length; i += 4) {
+        let r = d[i] * b, g = d[i + 1] * b, bl = d[i + 2] * b;
+        r = (r - 128) * con + 128; g = (g - 128) * con + 128; bl = (bl - 128) * con + 128;
+        const gy = 0.299 * r + 0.587 * g + 0.114 * bl;
+        r = gy + (r - gy) * sat; g = gy + (g - gy) * sat; bl = gy + (bl - gy) * sat;
+        d[i] = r * wr; d[i + 1] = g; d[i + 2] = bl * wb;
+      }
+      ctx.putImageData(idata, 0, 0);
+      out = canvas.toDataURL('image/jpeg', 0.85);
+      if (approxBytes(out) > TARGET) out = canvas.toDataURL('image/jpeg', 0.7);
     }
     return { dataUrl: out, name: rawName.replace(/\.[^.]*$/, '') + '.jpg' };
   } catch (e) {
