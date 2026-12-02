@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ラーメン部</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background:#faf7f2; color:#222; }
+  header { background:#b3392e; color:#fff; padding:12px 16px; font-size:20px; font-weight:700; display:flex; justify-content:space-between; align-items:center; }
+  header small { font-size:12px; font-weight:400; opacity:.85; }
+  nav { display:flex; gap:4px; background:#fff; border-bottom:1px solid #e5ddd2; padding:6px 8px; position:sticky; top:0; z-index:500; }
+  nav button { flex:1; padding:10px 4px; border:1px solid #ddd; background:#fff; border-radius:10px; font-size:14px; }
+  nav button.active { background:#b3392e; color:#fff; border-color:#b3392e; }
+  main { padding:12px; max-width:860px; margin:0 auto; }
+  .card { background:#fff; border:1px solid #e5ddd2; border-radius:12px; padding:12px; margin-bottom:10px; }
+  .card h3 { margin:0 0 6px; font-size:17px; }
+  .meta { font-size:13px; color:#666; line-height:1.6; }
+  .stars { color:#e8a13a; font-size:15px; }
+  .thumb { width:100%; max-height:220px; object-fit:cover; border-radius:8px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .btn { display:inline-block; padding:9px 14px; border-radius:10px; border:1px solid #b3392e; color:#b3392e; background:#fff; font-size:14px; text-decoration:none; cursor:pointer; }
+  .btn.primary { background:#b3392e; color:#fff; }
+  .btn.gray { border-color:#bbb; color:#555; }
+  label { display:block; font-size:13px; color:#555; margin:10px 0 4px; }
+  input, select, textarea { width:100%; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:16px; background:#fff; }
+  textarea { min-height:70px; }
+  #map { height:340px; border-radius:12px; margin-bottom:12px; }
+  .pin { background:#d43a2f; color:#fff; border-radius:50%; width:26px; height:26px; line-height:26px; text-align:center; font-size:13px; font-weight:700; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  dialog { border:none; border-radius:14px; padding:18px; width:min(560px, 94vw); max-height:88vh; overflow:auto; }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  .tally { font-size:15px; }
+  .tally b.ok { color:#1c7c3c; } .tally b.mid { color:#c98a00; } .tally b.ng { color:#b3392e; }
+  .ansbtn { padding:8px 12px; border-radius:999px; border:1px solid #bbb; background:#fff; font-size:15px; cursor:pointer; }
+  .ansbtn.sel-O { background:#1c7c3c; color:#fff; border-color:#1c7c3c; }
+  .ansbtn.sel-D { background:#c98a00; color:#fff; border-color:#c98a00; }
+  .ansbtn.sel-X { background:#b3392e; color:#fff; border-color:#b3392e; }
+  #gate { max-width:420px; margin:60px auto; padding:0 16px; text-align:center; }
+  .err { color:#b3392e; font-size:14px; min-height:20px; }
+  .hidden { display:none; }
+  .gallery img { width:100%; border-radius:8px; margin-top:8px; }
+  .chip { display:inline-block; background:#f3e7dd; border-radius:999px; padding:2px 10px; font-size:12px; margin-right:4px; }
+</style>
+</head>
+<body>
+
+<div id="gate">
+  <div style="font-size:44px">🍜</div>
+  <h1 style="font-size:22px">ラーメン部</h1>
+  <p class="meta">部の合言葉を入れてください</p>
+  <input id="passInput" type="text" placeholder="合言葉" autocomplete="off" autocapitalize="off">
+  <p class="err" id="gateErr"></p>
+  <button class="btn primary" style="width:100%" onclick="tryLogin()">入る</button>
+</div>
+
+<div id="app" class="hidden">
+  <header><span>🍜 ラーメン部</span><small id="shopCount"></small></header>
+  <nav>
+    <button id="tab-shops" class="active" onclick="showTab('shops')">訪問記録</button>
+    <button id="tab-cands" onclick="showTab('cands')">候補店</button>
+    <button id="tab-events" onclick="showTab('events')">日程調整</button>
+  </nav>
+  <main>
+    <section id="sec-shops">
+      <div id="map"></div>
+      <button class="btn primary" onclick="openShopForm()">＋ 店を追加</button>
+      <p class="meta">食べログのリンクだけでも追加できます（住所とピンは後で自動で補完されます）。</p>
+      <div id="shopList"></div>
+    </section>
+    <section id="sec-cands" class="hidden">
+      <button class="btn primary" onclick="openCandForm()">＋ 候補店を追加</button>
+      <div id="candList" style="margin-top:10px"></div>
+    </section>
+    <section id="sec-events" class="hidden">
+      <button class="btn primary" onclick="openEventForm()">＋ 開催を作る</button>
+      <div id="eventList" style="margin-top:10px"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlg"></dialog>
+
+<script>
+const CATEGORIES = ['醤油（淡麗・中華そば）','塩','味噌','家系','二郎系','豚骨（博多・久留米など）','鶏白湯','煮干し・魚介','つけ麺・まぜそば','担々麺・その他'];
+/* iframe内ではストレージがブロックされ例外になる環境があるため、必ず安全ラッパー経由で使う */
+const store = {
+  get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} },
+  del(k) { try { sessionStorage.removeItem(k); } catch (e) {} },
+  getLocal(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  setLocal(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+window.addEventListener('error', (e) => {
+  const gate = document.getElementById('gate');
+  const el = document.getElementById('gateErr');
+  if (el && gate && !gate.classList.contains('hidden')) {
+    el.textContent = 'エラー: ' + (e.message || 'スクリプトエラー');
+  }
+});
+let PASS = store.get('ramenbu_pass') || '';
+let DATA = null;
+let map = null, markers = [];
+
+const API_URL = 'https://script.google.com/macros/s/AKfycbzqeEzPXp77oFMrGuTFzidgdvLPFiuo9on7SsBdTFJYws9qcGgHtsKyxyMvYJYgSx5jfQ/exec';
+const READ_FNS = { checkPass: 1, getAll: 1, getPhotoData: 1 };
+let jsonpSeq = 0;
+function jsonpCall(fn, args, passOverride) {
+  return new Promise((resolve, reject) => {
+    const cb = '__ramenCb' + (++jsonpSeq);
+    const script = document.createElement('script');
+    const cleanup = () => { try { delete window[cb]; } catch (e) {} script.remove(); };
+    window[cb] = (res) => { cleanup(); if (res && res.ok) resolve(res.data); else reject(new Error((res && res.error) || '通信エラー')); };
+    script.onerror = () => { cleanup(); reject(new Error('通信エラー')); };
+    const q = new URLSearchParams({ api: '1', fn, pass: passOverride !== undefined ? passOverride : PASS, args: JSON.stringify(args || []), callback: cb });
+    script.src = API_URL + '?' + q.toString();
+    document.head.appendChild(script);
+  });
+}
+function run(fn, ...args) {
+  if (READ_FNS[fn]) return jsonpCall(fn, args);
+  return fetch(API_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn, pass: PASS, args }) }).then(() => ({}));
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function stars(s) {
+  const n = (String(s||'').match(/★/g) || []).length;
+  return n ? '<span class="stars">' + '★'.repeat(n) + '☆'.repeat(5-n) + '</span>' : '';
+}
+function fmtDate(v) { return v ? String(v).slice(0,10) : ''; }
+
+const PHOTO_CACHE = {};
+async function fillPhotos(root) {
+  const imgs = (root || document).querySelectorAll('img[data-fid]');
+  for (const im of imgs) {
+    const fid = im.getAttribute('data-fid');
+    if (!fid || im.getAttribute('src')) continue;
+    if (PHOTO_CACHE[fid]) { im.src = PHOTO_CACHE[fid]; continue; }
+    try {
+      const d = await run('getPhotoData', fid);
+      if (d) { PHOTO_CACHE[fid] = d; im.src = d; }
+    } catch (e) { /* 取得できない写真は空のまま */ }
+  }
+}
+
+async function tryLogin() {
+  PASS = document.getElementById('passInput').value.trim();
+  const err = document.getElementById('gateErr');
+  err.textContent = '';
+  try {
+    const r = await jsonpCall('checkPass', [], PASS);
+    if (!r.configured) { err.textContent = '合言葉がまだ設定されていません（管理者に連絡してください）'; return; }
+    if (!r.ok) { err.textContent = '合言葉が違います'; return; }
+    store.set('ramenbu_pass', PASS);
+    await enterApp();
+  } catch (e) { err.textContent = 'エラー: ' + (e.message || e); }
+}
+
+async function enterApp() {
+  document.getElementById('gate').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  await reload();
+}
+async function reload() {
+  DATA = await run('getAll');
+  renderShops(); renderCands(); renderEvents();
+}
+if (PASS) { (async () => { try { await enterApp(); } catch(e) { store.del('ramenbu_pass'); PASS = ''; } })(); }
+
+function showTab(name) {
+  ['shops','cands','events'].forEach(t => {
+    document.getElementById('sec-' + t).classList.toggle('hidden', t !== name);
+    document.getElementById('tab-' + t).classList.toggle('active', t === name);
+  });
+  if (name === 'shops' && map) setTimeout(() => map.invalidateSize(), 100);
+}
+
+/* ---------- 訪問記録 ---------- */
+function parseLatLng(v) {
+  const m = String(v || '').match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+  return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+}
+function renderShops() {
+  const list = document.getElementById('shopList');
+  const shops = [...DATA.shops].sort((a,b) => Number(a.ID) - Number(b.ID));
+  document.getElementById('shopCount').textContent = '訪問 ' + shops.length + ' 店';
+  list.innerHTML = shops.map(s => `
+    <div class="card" onclick="openShop(${Number(s.ID)})">
+      ${s['写真FID'] ? `<img class="thumb" data-fid="${esc(s['写真FID'])}" alt="">` : ''}
+      <h3>${esc(s['店名'] || '（店名未入力）')}</h3>
+      <div class="meta">
+        ${s['カテゴリ'] ? `<span class="chip">${esc(s['カテゴリ'])}</span>` : ''} ${stars(s['評価'])}
+        ${s['訪問日'] ? '・' + esc(fmtDate(s['訪問日'])) : ''}<br>
+        ${esc(s['住所'] || '')}
+        ${s['コメント'] ? '<br>' + esc(s['コメント']) : ''}
+      </div>
+    </div>`).join('');
+  fillPhotos(list);
+  loadLeaflet().then(() => drawMap(shops));
+}
+let leafletPromise = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (leafletPromise) return leafletPromise;
+  leafletPromise = new Promise((resolve) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+    document.head.appendChild(css);
+    const js = document.createElement('script');
+    js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    js.onload = () => resolve();
+    js.onerror = () => resolve();
+    document.head.appendChild(js);
+  });
+  return leafletPromise;
+}
+function drawMap(shops) {
+  if (!window.L) return;
+  if (!map) {
+    map = L.map('map').setView([35.82, 139.82], 11);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+  }
+  markers.forEach(m => map.removeLayer(m)); markers = [];
+  shops.forEach(s => {
+    const ll = parseLatLng(s['場所']);
+    if (!ll) return;
+    const icon = L.divIcon({ className: '', html: `<div class="pin">${Number(s.ID)}</div>`, iconSize: [26,26], iconAnchor: [13,13] });
+    const mk = L.marker(ll, { icon }).addTo(map).bindPopup(`<b>${esc(s['店名']||'')}</b>`);
+    mk.on('click', () => openShop(Number(s.ID)));
+    markers.push(mk);
+  });
+}
+function shopPhotos(s) {
+  const out = [];
+  [['写真FID','メニュー名','写真'], ['写真2FID','メニュー名2','写真2'], ['写真3FID','メニュー名3','写真3']].forEach(([f, m, col]) => {
+    if (s[f]) out.push({ fid: s[f], menu: s[m] || '', del: { kind: 'main', col } });
+  });
+  DATA.photos.filter(p => String(p['訪問ID']) === String(s.ID)).forEach(p => {
+    if (p['写真FID']) out.push({ fid: p['写真FID'], menu: p['メニュー名'] || '', del: { kind: 'table', id: String(p['ID']) } });
+  });
+  return out;
+}
+async function delPhotoUI(kind, key, shopId) {
+  if (!confirm('この写真を削除しますか？')) return;
+  try {
+    await run('deletePhoto', kind === 'table' ? { kind, id: key } : { kind, col: key, shopId });
+    await reload(); openShop(shopId);
+  } catch (e) { alert('エラー: ' + (e.message || e)); }
+}
+function openShop(id) {
+  const s = DATA.shops.find(x => Number(x.ID) === id);
+  if (!s) return;
+  const photos = shopPhotos(s);
+  openDlg(`
+    <h3 style="margin-top:0">${esc(s['店名'] || '')}</h3>
+    <div class="meta">
+      ${s['カテゴリ'] ? `<span class="chip">${esc(s['カテゴリ'])}</span>` : ''} ${stars(s['評価'])}<br>
+      ${esc(s['住所'] || '')}<br>
+      ${s['訪問日'] ? '訪問日: ' + esc(fmtDate(s['訪問日'])) + '<br>' : ''}
+      ${s['投稿者'] ? '投稿者: ' + esc(s['投稿者']) + '<br>' : ''}
+      ${s['コメント'] ? esc(s['コメント']) + '<br>' : ''}
+      ${s['リンク'] ? `<a href="${esc(s['リンク'])}" target="_blank" rel="noopener">食べログで開く</a>` : ''}
+    </div>
+    <div class="gallery">
+      ${photos.map(p => `<div>${p.menu ? `<div class="meta" style="margin-top:10px">${esc(p.menu)}</div>` : ''}<img data-fid="${esc(p.fid)}" alt=""><div style="margin-top:4px"><button class="btn gray" style="padding:4px 10px;font-size:12px" onclick="delPhotoUI('${p.del.kind}','${esc(p.del.kind === 'table' ? p.del.id : p.del.col)}',${Number(s.ID)})">この写真を削除</button></div></div>`).join('')}
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn" onclick="openShopForm(${Number(s.ID)})">編集</button>
+      <button class="btn" onclick="openPhotoForm(${Number(s.ID)})">写真を追加</button>
+      <button class="btn gray" onclick="closeDlg()">閉じる</button>
+    </div>`);
+  fillPhotos(document.getElementById('dlg'));
+}
+function starSelect(name, current) {
+  const n = (String(current||'').match(/★/g) || []).length;
+  return `<${'select'} name="${name}"><${'option'} value="">未評価<\/option>` +
+    [1,2,3,4,5].map(i => `<${'option'} value="${'★'.repeat(i)}" ${i===n?'selected':''}>${'★'.repeat(i)}<\/option>`).join('') + '<\/select>';
+}
+let shopPrefill = null;
+function addFromCand(cid) {
+  const c = DATA.candidates.find(x => Number(x.ID) === cid);
+  if (!c) return;
+  shopPrefill = { '店名': c['店名'] || '', 'リンク': c['食べログリンク'] || '' };
+  openShopForm();
+}
+function openShopForm(id) {
+  const s = id ? DATA.shops.find(x => Number(x.ID) === id) : (shopPrefill || {});
+  shopPrefill = null;
+  openDlg(`
+    <${'h3'} style="margin-top:0">${id ? '店を編集' : '店を追加'}<\/h3>
+    <${'form'} id="shopForm">
+      ${id ? '' : `<${'label'}>候補店から選ぶ（任意）<\/label><${'select'} id="candPick"><${'option'} value="">選ばない<\/option>${DATA.candidates.map(c => `<${'option'} value="${Number(c.ID)}">${esc(c['店名']||'')}<\/option>`).join('')}<\/select>`}
+      <${'label'}>店名<\/label><${'input'} name="店名" value="${esc(s['店名']||'')}">
+      <${'label'}>食べログリンク<\/label><${'input'} name="リンク" value="${esc(s['リンク']||'')}" placeholder="https://tabelog.com/...">
+      <${'label'}>住所<\/label><${'input'} name="住所" value="${esc(s['住所']||'')}">
+      <${'label'}>場所（緯度, 経度）※空欄ならリンクから自動補完<\/label><${'input'} name="場所" value="${esc(s['場所']||'')}" placeholder="35.8, 139.8">
+      <${'label'}>カテゴリ<\/label><${'select'} name="カテゴリ"><${'option'} value="">未選択<\/option>
+        ${CATEGORIES.map(c => `<${'option'} ${c===s['カテゴリ']?'selected':''}>${c}<\/option>`).join('')}<\/select>
+      <${'label'}>訪問日<\/label><${'input'} name="訪問日" type="date" value="${esc(fmtDate(s['訪問日']))}">
+      <${'label'}>評価<\/label>${starSelect('評価', s['評価'])}
+      <${'label'}>メニュー名<\/label><${'input'} name="メニュー名" value="${esc(s['メニュー名']||'')}">
+      <${'label'}>コメント<\/label><${'textarea'} name="コメント">${esc(s['コメント']||'')}<\/textarea>
+      <${'label'}>投稿者（名前）<\/label><${'input'} name="投稿者" value="${esc(s['投稿者']||'')}">
+      <${'label'}>写真（選ぶと追加されます。空き枠がなければ追加写真に入ります）<\/label><${'input'} name="photoFile" type="file" accept="image/*">
+      <${'div'} class="row" style="margin-top:14px">
+        <${'button'} type="submit" class="btn primary" id="shopSubmit">保存<\/button>
+        <${'button'} type="button" class="btn gray" onclick="closeDlg()">キャンセル<\/button>
+      <\/div>
+      <${'p'} class="err" id="formErr"><\/p>
+    <\/form>`);
+  const pick = document.getElementById('candPick');
+  if (pick) pick.onchange = () => {
+    const c = DATA.candidates.find(x => Number(x.ID) === Number(pick.value));
+    if (!c) return;
+    const f = document.getElementById('shopForm');
+    f.querySelector('[name="店名"]').value = c['店名'] || '';
+    f.querySelector('[name="リンク"]').value = c['食べログリンク'] || '';
+  };
+  document.getElementById('shopForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const sbtn = document.getElementById('shopSubmit');
+    sbtn.disabled = true; sbtn.textContent = '保存中…';
+    const fd = new FormData(ev.target);
+    const obj = {}; ['店名','リンク','住所','場所','カテゴリ','訪問日','評価','メニュー名','コメント','投稿者'].forEach(k => obj[k] = fd.get(k));
+    try {
+      const file = fd.get('photoFile');
+      const hasPhoto = !!(file && file.size);
+      let dataUrl = null;
+      if (hasPhoto) {
+        sbtn.textContent = '写真を読み込んでいます…';
+        dataUrl = await readAsDataUrl(file);
+      }
+      let shopId = id;
+      if (id) {
+        await run('updateRecord', 'shops', id, obj);
+        if (hasPhoto) { sbtn.textContent = '写真をアップロード中…'; await run('attachPhotoToShop', id, dataUrl, file.name); }
+      } else if (hasPhoto) {
+        sbtn.textContent = '写真をアップロード中…';
+        await run('addShopWithPhoto', obj, dataUrl, file.name);
+      } else {
+        await run('addRecord', 'shops', obj);
+      }
+      closeDlg(); await reload();
+      if (!shopId && DATA && DATA.shops.length) shopId = Math.max(...DATA.shops.map(s => Number(s.ID) || 0));
+      if (shopId) openShop(Number(shopId));
+    } catch (e) {
+      sbtn.disabled = false; sbtn.textContent = '保存';
+      document.getElementById('formErr').textContent = 'エラー: ' + (e.message || e);
+    }
+  };
+}
+function openPhotoForm(shopId) {
+  openDlg(`
+    <${'h3'} style="margin-top:0">写真を追加<\/h3>
+    <${'form'} id="photoForm">
+      <${'label'}>メニュー名<\/label><${'input'} name="メニュー名" placeholder="例: 特製ラーメン">
+      <${'label'}>写真<\/label><${'input'} name="photoFile" type="file" accept="image/*" required>
+      <${'div'} class="row" style="margin-top:14px">
+        <${'button'} type="submit" class="btn primary" id="photoSubmit">追加<\/button>
+        <${'button'} type="button" class="btn gray" onclick="closeDlg()">キャンセル<\/button>
+      <\/div>
+      <${'p'} class="meta" id="photoStatus"><\/p>
+      <${'p'} class="err" id="formErr"><\/p>
+    <\/form>`);
+  document.getElementById('photoForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const btn = document.getElementById('photoSubmit');
+    const status = document.getElementById('photoStatus');
+    btn.disabled = true; btn.textContent = '追加中…';
+    status.textContent = '写真をアップロードしています。そのままお待ちください（写真の大きさによっては数十秒かかります）';
+    document.getElementById('formErr').textContent = '';
+    try {
+      const dataUrl = await readAsDataUrl(fd.get('photoFile'));
+      await run('addPhotoToTable', shopId, fd.get('メニュー名'), dataUrl, fd.get('photoFile').name);
+      closeDlg(); await reload(); openShop(shopId);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = '追加';
+      status.textContent = '';
+      document.getElementById('formErr').textContent = 'エラー: ' + (e.message || e);
+    }
+  };
+}
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+/* ---------- 候補店 ---------- */
+function renderCands() {
+  const list = document.getElementById('candList');
+  const cands = [...DATA.candidates].sort((a,b) => Number(a.ID) - Number(b.ID));
+  list.innerHTML = cands.map(c => `
+    <div class="card" onclick="openCandForm(${Number(c.ID)})">
+      <h3>${esc(c['店名'] || '（店名未入力）')}</h3>
+      <div class="meta">
+        ${c['ステータス'] ? `<span class="chip">${esc(c['ステータス'])}</span>` : ''}
+        ${c['投稿者'] ? '投稿者: ' + esc(c['投稿者']) + '<br>' : ''}
+        ${c['メモ'] ? esc(c['メモ']) + '<br>' : ''}
+        ${c['食べログリンク'] ? `<a href="${esc(c['食べログリンク'])}" target="_blank" rel="noopener">食べログ</a> ` : ''}
+        ${c['動画リンク'] ? `<a href="${esc(c['動画リンク'])}" target="_blank" rel="noopener">動画</a> ` : ''}
+        ${c['その他リンク'] ? `<a href="${esc(c['その他リンク'])}" target="_blank" rel="noopener">その他リンク</a>` : ''}
+      </div>
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="openCandForm(${Number(c.ID)})">編集</button><button class="btn" onclick="event.stopPropagation();addFromCand(${Number(c.ID)})">訪問記録に追加</button></div>
+    </div>`).join('');
+}
+function openCandForm(id) {
+  const c = id ? DATA.candidates.find(x => Number(x.ID) === id) : {};
+  openDlg(`
+    <h3 style="margin-top:0">${id ? '候補店を編集' : '候補店を追加'}</h3>
+    <${'form'} id="candForm">
+      <${'label'}>店名<\/label><${'input'} name="店名" value="${esc(c['店名']||'')}">
+      <${'label'}>食べログリンク<\/label><${'input'} name="食べログリンク" value="${esc(c['食べログリンク']||'')}">
+      <${'label'}>動画リンク（YouTubeなど）<\/label><${'input'} name="動画リンク" value="${esc(c['動画リンク']||'')}">
+      <${'label'}>その他リンク<\/label><${'input'} name="その他リンク" value="${esc(c['その他リンク']||'')}">
+      <${'label'}>メモ<\/label><${'textarea'} name="メモ">${esc(c['メモ']||'')}<\/textarea>
+      <${'label'}>投稿者（名前）<\/label><${'input'} name="投稿者" value="${esc(c['投稿者']||'')}">
+      <${'label'}>ステータス<\/label><${'select'} name="ステータス">
+        ${['候補','決定','見送り'].map(v => `<${'option'} ${v===(c['ステータス']||'候補')?'selected':''}>${v}<\/option>`).join('')}<\/select>
+      <div class="row" style="margin-top:14px">
+        <button type="submit" class="btn primary">保存</button>
+        <button type="button" class="btn gray" onclick="closeDlg()">キャンセル</button>
+        ${id ? `<button type="button" class="btn gray" onclick="delCand(${Number(id)})">この候補店を削除</button>` : ''}
+      </div>
+      <${'p'} class="err" id="formErr"><\/p>
+    <\/form>`);
+  document.getElementById('candForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const btn = ev.target.querySelector('button[type="submit"]');
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = '保存中…';
+    const fd = new FormData(ev.target);
+    const obj = {}; ['店名','食べログリンク','動画リンク','その他リンク','メモ','投稿者','ステータス'].forEach(k => obj[k] = fd.get(k));
+    try {
+      if (id) await run('updateRecord', 'candidates', id, obj);
+      else await run('addRecord', 'candidates', obj);
+      closeDlg(); await reload();
+    } catch (e) {
+      btn.disabled = false; btn.textContent = '保存';
+      document.getElementById('formErr').textContent = 'エラー: ' + (e.message || e);
+    }
+  };
+}
+async function delCand(id) {
+  if (!confirm('この候補店を削除しますか？')) return;
+  try { await run('deleteRecord', 'candidates', id); closeDlg(); await reload(); }
+  catch (e) { alert('エラー: ' + (e.message || e)); }
+}
+async function delEvent(id) {
+  if (!confirm('この開催を削除しますか？候補日と回答も一緒に消えます。')) return;
+  try { await run('deleteRecord', 'events', id); closeDlg(); await reload(); }
+  catch (e) { alert('エラー: ' + (e.message || e)); }
+}
+
+/* ---------- 日程調整 ---------- */
+function renderEvents() {
+  const list = document.getElementById('eventList');
+  const events = [...DATA.events].sort((a,b) => Number(b.ID) - Number(a.ID));
+  if (!events.length) { list.innerHTML = '<' + 'p class="meta">まだ開催がありません。<\/p>'; return; }
+  list.innerHTML = events.map(ev => {
+    const shop = DATA.candidates.find(c => Number(c.ID) === Number(ev['行く店ID']));
+    return `
+    <div class="card" onclick="openEvent(${Number(ev.ID)})">
+      <h3>${esc(ev['タイトル'] || '（無題）')}</h3>
+      <div class="meta">
+        ${ev['対象月'] ? `<span class="chip">${esc(ev['対象月'])}</span>` : ''}
+        ${ev['ステータス'] ? `<span class="chip">${esc(ev['ステータス'])}</span>` : ''}<br>
+        ${shop ? '行く店: ' + esc(shop['店名']) + '<br>' : ''}
+        ${ev['決定日'] ? '決定日: ' + esc(fmtDate(ev['決定日'])) : '日程調整中（タップして回答）'}
+      </div>
+    </div>`;
+  }).join('');
+}
+function openEventForm(id) {
+  const ev = id ? DATA.events.find(x => Number(x.ID) === id) : {};
+  openDlg(`
+    <h3 style="margin-top:0">${id ? '開催を編集' : '開催を作る'}</h3>
+    <${'form'} id="eventForm">
+      <${'label'}>タイトル<\/label><${'input'} name="タイトル" value="${esc(ev['タイトル']||'')}" placeholder="例: 12月の会">
+      <${'label'}>対象月<\/label><${'input'} name="対象月" value="${esc(ev['対象月']||'')}" placeholder="例: 2026年12月">
+      <${'label'}>行く店（候補店から）<\/label><${'select'} name="行く店ID"><${'option'} value="">未定<\/option>
+        ${DATA.candidates.map(c => `<${'option'} value="${Number(c.ID)}" ${Number(ev['行く店ID'])===Number(c.ID)?'selected':''}>${esc(c['店名']||'')}<\/option>`).join('')}<\/select>
+      <${'label'}>ステータス<\/label><${'select'} name="ステータス">
+        ${['日程調整中','日程決定','開催済み'].map(v => `<${'option'} ${v===(ev['ステータス']||'日程調整中')?'selected':''}>${v}<\/option>`).join('')}<\/select>
+      <${'label'}>決定日<\/label><${'input'} name="決定日" type="date" value="${esc(fmtDate(ev['決定日']))}">
+      <div class="row" style="margin-top:14px">
+        <button type="submit" class="btn primary">保存</button>
+        <button type="button" class="btn gray" onclick="closeDlg()">キャンセル</button>
+        ${id ? `<button type="button" class="btn gray" onclick="delEvent(${Number(id)})">この開催を削除</button>` : ''}
+      </div>
+      <${'p'} class="err" id="formErr"><\/p>
+    <\/form>`);
+  document.getElementById('eventForm').onsubmit = async (e2) => {
+    e2.preventDefault();
+    const btn = e2.target.querySelector('button[type="submit"]');
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = '保存中…';
+    const fd = new FormData(e2.target);
+    const obj = {}; ['タイトル','対象月','行く店ID','ステータス','決定日'].forEach(k => obj[k] = fd.get(k));
+    try {
+      if (id) await run('updateRecord', 'events', id, obj);
+      else await run('addRecord', 'events', obj);
+      closeDlg(); await reload();
+    } catch (e) {
+      btn.disabled = false; btn.textContent = '保存';
+      document.getElementById('formErr').textContent = 'エラー: ' + (e.message || e);
+    }
+  };
+}
+function tally(dateId) {
+  const ans = DATA.answers.filter(a => String(a['候補日ID']) === String(dateId));
+  return {
+    ok: ans.filter(a => a['可否'] === '○').length,
+    mid: ans.filter(a => a['可否'] === '△').length,
+    ng: ans.filter(a => a['可否'] === '×').length,
+    list: ans
+  };
+}
+function openEvent(id) {
+  const ev = DATA.events.find(x => Number(x.ID) === id);
+  if (!ev) return;
+  const dates = DATA.dates.filter(d => String(d['開催ID']) === String(id))
+    .sort((a,b) => String(a['日付']).localeCompare(String(b['日付'])));
+  const myName = store.getLocal('ramenbu_name') || '';
+  openDlg(`
+    <h3 style="margin-top:0">${esc(ev['タイトル'] || '')}</h3>
+    <div class="meta">${esc(ev['対象月'] || '')} ${ev['ステータス'] ? '・' + esc(ev['ステータス']) : ''}</div>
+    <${'label'}>行く店（候補店から選択）<\/label>
+    <div class="row"><${'select'} id="evShopPick" style="flex:1"><${'option'} value="">未定<\/option>${DATA.candidates.map(c => `<${'option'} value="${Number(c.ID)}" ${Number(ev['行く店ID'])===Number(c.ID)?'selected':''}>${esc(c['店名']||'')}<\/option>`).join('')}<\/select>
+    <button class="btn" onclick="setEventShop(${Number(ev.ID)})">設定</button></div>
+    <${'label'}>あなたの名前（回答用）<\/label>
+    <${'input'} id="myName" value="${esc(myName)}" placeholder="名前">
+    <div id="dateBlocks">
+    ${dates.length ? dates.map(d => {
+      const t = tally(d.ID);
+      const mine = t.list.find(a => a['名前'] === myName);
+      return `
+      <div class="card" style="margin-top:10px">
+        <div class="row" style="justify-content:space-between; align-items:center">
+          <b>${esc(fmtDate(d['日付']))}</b>
+          <span class="tally">○ <b class="ok">${t.ok}</b>　△ <b class="mid">${t.mid}</b>　× <b class="ng">${t.ng}</b></span>
+        </div>
+        <div class="meta">${t.list.map(a => esc(a['名前']) + ':' + esc(a['可否'])).join('、')}</div>
+        <div class="row" style="margin-top:8px">
+          <button class="ansbtn ${mine && mine['可否']==='○' ? 'sel-O' : ''}" onclick="answer(${Number(d.ID)}, '○', ${Number(ev.ID)})">○ 行ける</button>
+          <button class="ansbtn ${mine && mine['可否']==='△' ? 'sel-D' : ''}" onclick="answer(${Number(d.ID)}, '△', ${Number(ev.ID)})">△ 微妙</button>
+          <button class="ansbtn ${mine && mine['可否']==='×' ? 'sel-X' : ''}" onclick="answer(${Number(d.ID)}, '×', ${Number(ev.ID)})">× 無理</button>
+        </div>
+      </div>`;
+    }).join('') : '<' + 'p class="meta">候補日がまだありません。下から追加してください。<\/p>'}
+    </div>
+    <${'form'} id="dateForm" style="margin-top:12px">
+      <${'label'}>候補日を追加<\/label>
+      <div class="row"><${'input'} name="日付" type="date" required style="flex:1">
+      <button type="submit" class="btn">追加</button></div>
+    <\/form>
+    <div class="row" style="margin-top:14px">
+      <button class="btn" onclick="openEventForm(${Number(ev.ID)})">開催を編集</button>
+      <button class="btn gray" onclick="closeDlg()">閉じる</button>
+    </div>`);
+  document.getElementById('dateForm').onsubmit = async (e2) => {
+    e2.preventDefault();
+    const btn = e2.target.querySelector('button[type="submit"]');
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = '追加中…';
+    const fd = new FormData(e2.target);
+    try {
+      await run('addRecord', 'dates', { '開催ID': id, '日付': fd.get('日付') });
+      await reload(); openEvent(id);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = '追加';
+      alert('エラー: ' + (e.message || e));
+    }
+  };
+}
+async function setEventShop(eventId) {
+  const v = document.getElementById('evShopPick').value;
+  try { await run('updateRecord', 'events', eventId, { '行く店ID': v }); await reload(); openEvent(eventId); }
+  catch (e) { alert('エラー: ' + (e.message || e)); }
+}
+async function answer(dateId, mark, eventId) {
+  const name = (document.getElementById('myName').value || '').trim();
+  if (!name) { alert('先に名前を入れてください'); return; }
+  store.setLocal('ramenbu_name', name);
+  try {
+    const mine = DATA.answers.find(a => String(a['候補日ID']) === String(dateId) && a['名前'] === name);
+    if (mine) await run('updateRecord', 'answers', mine.ID, { '可否': mark });
+    else await run('addRecord', 'answers', { '候補日ID': dateId, '名前': name, '可否': mark });
+    await reload(); openEvent(eventId);
+  } catch (e) { alert('エラー: ' + (e.message || e)); }
+}
+
+/* ---------- ダイアログ ---------- */
+function openDlg(html) {
+  const d = document.getElementById('dlg');
+  d.innerHTML = html;
+  if (!d.open) d.showModal();
+}
+function closeDlg() { document.getElementById('dlg').close(); }
+</script>
+</body>
+</html>
