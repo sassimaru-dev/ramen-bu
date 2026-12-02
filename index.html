@@ -26,6 +26,7 @@
   input, select, textarea { width:100%; padding:10px; border:1px solid #ccc; border-radius:8px; font-size:16px; background:#fff; }
   textarea { min-height:70px; }
   #map { height:340px; border-radius:12px; margin-bottom:12px; }
+  .hyaku-banner { display:block; background:#e8a13a; color:#fff; font-weight:700; font-size:15px; text-align:center; padding:12px 10px; border-radius:12px; margin-bottom:12px; text-decoration:none; box-shadow:0 1px 4px rgba(0,0,0,.15); }
   .pin { background:#d43a2f; color:#fff; border-radius:50%; width:26px; height:26px; line-height:26px; text-align:center; font-size:13px; font-weight:700; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); }
   dialog { border:none; border-radius:14px; padding:18px; width:min(560px, 94vw); max-height:88vh; overflow:auto; }
   dialog::backdrop { background:rgba(0,0,0,.45); }
@@ -62,6 +63,7 @@
   </nav>
   <main>
     <section id="sec-shops">
+      <a class="hyaku-banner" href="https://award.tabelog.com/hyakumeiten/ramen_tokyo/ranking1" target="_blank" rel="noopener">🏆 食べログ ラーメン百名店2026（東京）ランキングを見る ＞</a>
       <div id="map"></div>
       <button class="btn primary" onclick="openShopForm()">＋ 店を追加</button>
       <p class="meta">食べログのリンクだけでも追加できます（住所とピンは後で自動で補完されます）。</p>
