@@ -14,7 +14,9 @@
   nav button { flex:1; padding:10px 4px; border:1px solid #ddd; background:#fff; border-radius:10px; font-size:14px; }
   nav button.active { background:#b3392e; color:#fff; border-color:#b3392e; }
   main { padding:12px; max-width:860px; margin:0 auto; }
-  .card { background:#fff; border:1px solid #e5ddd2; border-radius:12px; padding:12px; margin-bottom:10px; }
+  .card { background:#fff; border:1px solid #e5ddd2; border-radius:12px; padding:12px; margin-bottom:10px; position:relative; }
+  .map-badge { position:absolute; top:8px; right:8px; background:rgba(0,0,0,.68); color:#fff; border-radius:999px; padding:5px 10px; font-size:12px; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:4px; z-index:2; }
+  .tblink { color:#b3541e; text-decoration:none; font-size:12px; white-space:nowrap; }
   .card h3 { margin:0 0 6px; font-size:17px; }
   .meta { font-size:13px; color:#666; line-height:1.6; }
   .stars { color:#e8a13a; font-size:15px; }
@@ -214,6 +216,12 @@ function menuLine_(s) {
   const names = [s['メニュー名'], s['メニュー名2'], s['メニュー名3']].filter(v => v && String(v).trim());
   return names.length ? '<br>' + names.map(x => esc(x)).join(' / ') : '';
 }
+function gmapUrl_(s) {
+  const ll = parseLatLng(s['場所']);
+  if (ll) return 'https://www.google.com/maps/search/?api=1&query=' + ll[0] + ',' + ll[1];
+  const q = ((s['店名'] || '') + ' ' + (s['住所'] || '')).trim();
+  return q ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q) : '';
+}
 function parseLatLng(v) {
   const m = String(v || '').match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
   return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
@@ -224,10 +232,11 @@ function renderShops() {
   document.getElementById('shopCount').textContent = '訪問 ' + shops.length + ' 店';
   list.innerHTML = shops.map(s => `
     <div class="card" onclick="openShop(${Number(s.ID)})">
+      ${gmapUrl_(s) ? `<a class="map-badge" href="${esc(gmapUrl_(s))}" target="_blank" rel="noopener" onclick="event.stopPropagation()"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.1 2 5 5.1 5 9c0 5.2 7 13 7 13s7-7.8 7-13c0-3.9-3.1-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>MAP</a>` : ''}
       ${s['写真FID'] ? `<img class="thumb" src="${thumbUrl_(s['写真FID'], 600)}" data-fid="${esc(s['写真FID'])}" alt="" loading="lazy">` : ''}
       <h3>${esc(s['店名'] || '（店名未入力）')}</h3>
       <div class="meta">
-        ${s['カテゴリ'] ? `<span class="chip">${esc(s['カテゴリ'])}</span>` : ''} ${stars(s['評価'])}
+        ${s['カテゴリ'] ? `<span class="chip">${esc(s['カテゴリ'])}</span>` : ''}${s['リンク'] ? `<a class="tblink" href="${esc(s['リンク'])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">（食べログ）</a>` : ''} ${stars(s['評価'])}
         ${s['訪問日'] ? '・' + esc(fmtDate(s['訪問日'])) : ''}<br>
         ${esc(s['住所'] || '')}
         ${menuLine_(s)}
