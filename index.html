@@ -141,12 +141,22 @@ async function fillPhotos(root) {
   const imgs = (root || document).querySelectorAll('img[data-fid]');
   for (const im of imgs) {
     const fid = im.getAttribute('data-fid');
-    if (!fid || im.getAttribute('src')) continue;
-    if (PHOTO_CACHE[fid]) { im.src = PHOTO_CACHE[fid]; continue; }
-    try {
-      const d = await run('getPhotoData', fid);
-      if (d) { PHOTO_CACHE[fid] = d; im.src = d; }
-    } catch (e) { /* 取得できない写真は空のまま */ }
+    if (!fid) continue;
+    const fallback = async () => {
+      if (im.dataset.fbk) return;
+      im.dataset.fbk = '1';
+      try {
+        if (PHOTO_CACHE[fid]) { im.src = PHOTO_CACHE[fid]; return; }
+        const d = await run('getPhotoData', fid);
+        if (d) { PHOTO_CACHE[fid] = d; im.src = d; }
+      } catch (e) { /* 取得できない写真は空のまま */ }
+    };
+    if (im.getAttribute('src')) {
+      if (im.complete && im.naturalWidth === 0) fallback();
+      else im.addEventListener('error', fallback, { once: true });
+      continue;
+    }
+    await fallback();
   }
 }
 
@@ -176,13 +186,19 @@ async function enterApp() {
   document.getElementById('gate').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
   logAccessOnce_();
+  const cached = store.get('ramenbu_data');
+  if (cached) {
+    try { DATA = JSON.parse(cached); renderAll_(); } catch (e) { /* キャッシュが壊れていたら無視 */ }
+  }
   await reload();
 }
+function renderAll_() { renderShops(); renderCands(); renderEvents(); }
 async function reload() {
   DATA = await run('getAll');
-  renderShops(); renderCands(); renderEvents();
+  try { store.set('ramenbu_data', JSON.stringify(DATA)); } catch (e) { /* 保存できなくても続行 */ }
+  renderAll_();
 }
-if (PASS) { (async () => { try { await enterApp(); } catch(e) { store.del('ramenbu_pass'); PASS = ''; } })(); }
+if (PASS) { (async () => { try { await enterApp(); } catch(e) { store.del('ramenbu_pass'); store.del('ramenbu_data'); PASS = ''; } })(); }
 
 function showTab(name) {
   ['shops','cands','events'].forEach(t => {
@@ -193,6 +209,11 @@ function showTab(name) {
 }
 
 /* ---------- 訪問記録 ---------- */
+function thumbUrl_(fid, w) { return 'https://drive.google.com/thumbnail?id=' + fid + '&sz=w' + (w || 600); }
+function menuLine_(s) {
+  const names = [s['メニュー名'], s['メニュー名2'], s['メニュー名3']].filter(v => v && String(v).trim());
+  return names.length ? '<br>' + names.map(x => esc(x)).join(' / ') : '';
+}
 function parseLatLng(v) {
   const m = String(v || '').match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
   return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
@@ -203,13 +224,13 @@ function renderShops() {
   document.getElementById('shopCount').textContent = '訪問 ' + shops.length + ' 店';
   list.innerHTML = shops.map(s => `
     <div class="card" onclick="openShop(${Number(s.ID)})">
-      ${s['写真FID'] ? `<img class="thumb" data-fid="${esc(s['写真FID'])}" alt="">` : ''}
+      ${s['写真FID'] ? `<img class="thumb" src="${thumbUrl_(s['写真FID'], 600)}" data-fid="${esc(s['写真FID'])}" alt="" loading="lazy">` : ''}
       <h3>${esc(s['店名'] || '（店名未入力）')}</h3>
       <div class="meta">
         ${s['カテゴリ'] ? `<span class="chip">${esc(s['カテゴリ'])}</span>` : ''} ${stars(s['評価'])}
         ${s['訪問日'] ? '・' + esc(fmtDate(s['訪問日'])) : ''}<br>
         ${esc(s['住所'] || '')}
-        ${s['コメント'] ? '<br>' + esc(s['コメント']) : ''}
+        ${menuLine_(s)}
       </div>
     </div>`).join('');
   fillPhotos(list);
@@ -280,7 +301,7 @@ function openShop(id) {
       ${s['リンク'] ? `<a href="${esc(s['リンク'])}" target="_blank" rel="noopener">食べログで開く</a>` : ''}
     </div>
     <div class="gallery">
-      ${photos.map(p => `<div>${p.menu ? `<div class="meta" style="margin-top:10px">${esc(p.menu)}</div>` : ''}<img data-fid="${esc(p.fid)}" alt=""><div style="margin-top:4px"><button class="btn gray" style="padding:4px 10px;font-size:12px" onclick="delPhotoUI('${p.del.kind}','${esc(p.del.kind === 'table' ? p.del.id : p.del.col)}',${Number(s.ID)})">この写真を削除</button></div></div>`).join('')}
+      ${photos.map(p => `<div>${p.menu ? `<div class="meta" style="margin-top:10px">${esc(p.menu)}</div>` : ''}<img src="${thumbUrl_(p.fid, 1200)}" data-fid="${esc(p.fid)}" alt=""><div style="margin-top:4px"><button class="btn gray" style="padding:4px 10px;font-size:12px" onclick="delPhotoUI('${p.del.kind}','${esc(p.del.kind === 'table' ? p.del.id : p.del.col)}',${Number(s.ID)})">この写真を削除</button></div></div>`).join('')}
     </div>
     <div class="row" style="margin-top:14px">
       <button class="btn" onclick="openShopForm(${Number(s.ID)})">編集</button>
